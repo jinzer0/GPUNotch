@@ -4,7 +4,13 @@ macOS 노치 또는 메뉴바에서 원격 NVIDIA GPU 서버의 상태를 확인
 
 ## 설치
 
-macOS 14 Sonoma 이상이 필요합니다. [GitHub Releases](../../releases)에 배포본이 게시되면 Mac에 맞는 ZIP을 내려받아 압축을 풀고 `GPUNotch.app`을 응용 프로그램 폴더로 옮겨 실행하세요. `universal` ZIP은 Apple Silicon과 Intel Mac 모두에서 실행됩니다.
+macOS 14 Sonoma 이상이 필요합니다. Homebrew로 설치한 뒤 응용 프로그램 폴더에서 GPUNotch를 실행하세요.
+
+```sh
+brew install --cask jinzer0/tap/gpunotch
+```
+
+직접 설치하려면 Universal ZIP을 내려받아 압축을 풀고 `GPUNotch.app`을 응용 프로그램 폴더로 옮기세요. ZIP은 Apple Silicon과 Intel Mac을 모두 지원합니다. [GitHub Releases](https://github.com/jinzer0/GPUNotch/releases)
 
 소스에서 실행하려면 Swift 6 이상을 제공하는 Xcode 또는 Command Line Tools를 설치한 뒤 저장소에서 다음을 실행하세요.
 

@@ -39,22 +39,10 @@ export GPU_NOTCH_NOTARY_PROFILE=gpunotch-notary
 ## GitHub Releases 및 Homebrew
 
 1. 검증한 소스에 앱 버전과 같은 `v<version>` 태그를 만들고 GitHub에 푸시합니다. 해당 태그의 GitHub Release에 ZIP과 `.zip.sha256`을 첨부합니다.
-2. 관리하는 Homebrew Tap 저장소의 `Casks/gpunotch.rb`에 아래 템플릿을 적용합니다. `OWNER/REPO`, 버전과 SHA-256을 실제 출시 값으로 바꿉니다. [Homebrew Cask Cookbook](https://docs.brew.sh/Cask-Cookbook)
+2. 공개 릴리스에서 ZIP과 체크섬을 받아 검증한 뒤 `Casks/gpunotch.rb`의 `version`과 `sha256`을 갱신해 푸시합니다. [GPUNotch Homebrew tap](https://github.com/jinzer0/homebrew-tap/blob/main/Casks/gpunotch.rb)
+3. Homebrew에서 tap을 갱신하고 설치를 확인합니다.
 
-   ```ruby
-   cask "gpunotch" do
-     version "0.1.0"
-     sha256 "SHA256_FROM_THE_RELEASE"
-
-     url "https://github.com/OWNER/REPO/releases/download/v#{version}/GPUNotch-#{version}-macOS-universal.zip"
-     name "GPUNotch"
-     desc "Monitor remote NVIDIA GPUs from the macOS notch or menu bar"
-     homepage "https://github.com/OWNER/REPO"
-
-     depends_on macos: :sonoma
-
-     app "GPUNotch.app"
-   end
+   ```sh
+   brew update
+   brew install --cask jinzer0/tap/gpunotch
    ```
-
-3. Tap에 게시한 뒤 `brew tap OWNER/TAP`과 `brew install --cask OWNER/TAP/gpunotch`를 차례로 실행해 설치를 확인합니다. 예를 들어 Tap 저장소 이름이 `homebrew-tools`이면 `TAP`은 `tools`입니다. [Homebrew Tap 문서](https://docs.brew.sh/Taps)
