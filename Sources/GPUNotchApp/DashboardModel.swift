@@ -17,7 +17,7 @@ struct AppPreferences: Codable, Equatable {
     var userFilter = ""
 }
 
-enum NotificationAuthorization: Equatable {
+enum NotificationAuthorization: Equatable, Sendable {
     case unknown
     case notDetermined
     case denied
@@ -359,11 +359,17 @@ private final class SystemNotificationDelivery: NotificationDelivering {
 
     func authorization() async -> NotificationAuthorization {
         guard let center else { return .unavailable }
-        switch await center.notificationSettings().authorizationStatus {
-        case .notDetermined: return .notDetermined
-        case .denied: return .denied
-        case .authorized, .provisional: return .granted
-        @unknown default: return .unknown
+        return await withCheckedContinuation { continuation in
+            center.getNotificationSettings { @Sendable settings in
+                let authorization: NotificationAuthorization
+                switch settings.authorizationStatus {
+                case .notDetermined: authorization = .notDetermined
+                case .denied: authorization = .denied
+                case .authorized, .provisional: authorization = .granted
+                @unknown default: authorization = .unknown
+                }
+                continuation.resume(returning: authorization)
+            }
         }
     }
 
