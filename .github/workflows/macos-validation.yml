@@ -1,0 +1,47 @@
+name: Intel macOS validation
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run Swift tests
+        run: |
+          test "$(uname -m)" = x86_64
+          swift test
+      - name: Package and launch the Intel app
+        shell: bash
+        run: |
+          GPU_NOTCH_ARCH=x86_64 ./scripts/package-macos.sh
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          archive=$(find dist -maxdepth 1 -name '*-macOS-x86_64.zip' -print)
+          ditto -x -k "$archive" "$stage"
+
+          app="$stage/GPUNotch.app"
+          binary="$app/Contents/MacOS/GPUNotch"
+          test "$(lipo -archs "$binary")" = x86_64
+          codesign --verify --strict "$app"
+          open -g -n "$app"
+
+          app_pid=''
+          for attempt in {1..10}; do
+            app_pid=$(pgrep -f "^$binary$" || true)
+            if [[ -n "$app_pid" ]]; then break; fi
+            sleep 1
+          done
+          test -n "$app_pid"
+          sleep 2
+          kill -0 "$app_pid"
+          kill -TERM "$app_pid"
