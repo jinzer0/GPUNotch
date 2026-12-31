@@ -33,15 +33,25 @@ jobs:
           binary="$app/Contents/MacOS/GPUNotch"
           test "$(lipo -archs "$binary")" = x86_64
           codesign --verify --strict "$app"
-          open -g -n "$app"
 
-          app_pid=''
-          for attempt in {1..10}; do
-            app_pid=$(pgrep -f "^$binary$" || true)
-            if [[ -n "$app_pid" ]]; then break; fi
-            sleep 1
-          done
-          test -n "$app_pid"
-          sleep 2
-          kill -0 "$app_pid"
-          kill -TERM "$app_pid"
+          swift -swift-version 6 - "$app" <<'SWIFT'
+          import AppKit
+
+          let url = URL(filePath: CommandLine.arguments[1]).resolvingSymlinksInPath()
+          let options = NSWorkspace.OpenConfiguration()
+          options.createsNewApplicationInstance = true
+          options.activates = false
+          options.arguments = ["-GPUNotch.servers", ""]
+          let app: NSRunningApplication = try await NSWorkspace.shared.openApplication(at: url, configuration: options)
+          try await Task.sleep(for: .seconds(2))
+          guard app.isFinishedLaunching, !app.isTerminated,
+                app.bundleURL?.resolvingSymlinksInPath().path == url.path else {
+              throw CocoaError(.executableLoad)
+          }
+          _ = app.terminate()
+          for _ in 0..<40 where !app.isTerminated {
+              try await Task.sleep(for: .milliseconds(100))
+          }
+          guard app.isTerminated else { throw CocoaError(.executableLoad) }
+          print("Intel app launched and quit successfully.")
+          SWIFT
