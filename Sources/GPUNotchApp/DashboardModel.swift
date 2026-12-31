@@ -375,12 +375,13 @@ private final class SystemNotificationDelivery: NotificationDelivering {
 
     func requestPermission() async -> NotificationAuthorization {
         guard let center else { return .unavailable }
-        do {
-            _ = try await center.requestAuthorization(options: [.alert, .sound])
-            return await authorization()
-        } catch {
-            return .unavailable
+        let requestCompleted = await withCheckedContinuation { continuation in
+            center.requestAuthorization(options: [.alert, .sound]) { @Sendable _, error in
+                continuation.resume(returning: error == nil)
+            }
         }
+        guard requestCompleted else { return .unavailable }
+        return await authorization()
     }
 
     func deliver(title: String, body: String) {
