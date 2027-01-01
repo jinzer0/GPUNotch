@@ -491,8 +491,8 @@ private struct NotchSurfaceView: View {
         GeometryReader { geometry in
             let size = geometry.size
             let heightDelta = max(1, layout.expandedFrame.height - layout.compactFrame.height)
-            let expansion = min(1, max(0, (size.height - layout.compactFrame.height) / heightDelta))
-            let cornerRadius = 10 + 10 * expansion
+            let expansion = min(1, max(0, Double(size.height - layout.compactFrame.height) / Double(heightDelta)))
+            let cornerRadius = CGFloat(10 + 10 * expansion)
 
             ZStack(alignment: .top) {
                 if status.isExpanded {
