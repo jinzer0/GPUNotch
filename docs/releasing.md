@@ -6,8 +6,8 @@
 
 ```sh
 export GPU_NOTCH_ARCH=universal
-export GPU_NOTCH_VERSION=0.1.0
-export GPU_NOTCH_BUILD_NUMBER=1
+export GPU_NOTCH_VERSION=0.1.1
+export GPU_NOTCH_BUILD_NUMBER=2
 export GPU_NOTCH_SIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)'
 export GPU_NOTCH_NOTARY_PROFILE=gpunotch-notary
 ./scripts/package-macos.sh
@@ -38,11 +38,13 @@ export GPU_NOTCH_NOTARY_PROFILE=gpunotch-notary
 
 ## GitHub Releases 및 Homebrew
 
-1. 검증한 소스에 앱 버전과 같은 `v<version>` 태그를 만들고 GitHub에 푸시합니다. 해당 태그의 GitHub Release에 ZIP과 `.zip.sha256`을 첨부합니다.
-2. 공개 릴리스에서 ZIP과 체크섬을 받아 검증한 뒤 `Casks/gpunotch.rb`의 `version`과 `sha256`을 갱신해 푸시합니다. [GPUNotch Homebrew tap](https://github.com/jinzer0/homebrew-tap/blob/main/Casks/gpunotch.rb)
-3. Homebrew에서 tap을 갱신하고 설치를 확인합니다.
+1. 검증한 소스에 앱 버전과 같은 `v<version>` 태그를 만들고 GitHub에 푸시합니다. GitHub 릴리스 초안에 Universal ZIP과 `.zip.sha256`을 첨부한 다음 정식 릴리스로 공개합니다.
+2. 릴리스가 공개되면 GitHub Actions가 ZIP의 SHA-256을 확인하고 Homebrew Cask의 버전과 체크섬을 갱신합니다. [워크플로 실행 내역](https://github.com/jinzer0/GPUNotch/actions/workflows/homebrew-release.yml) · [GPUNotch Homebrew tap](https://github.com/jinzer0/homebrew-tap/blob/main/Casks/gpunotch.rb)
+3. Homebrew에서 tap을 갱신하고 설치 또는 업데이트를 확인합니다.
 
    ```sh
    brew update
    brew install --cask jinzer0/tap/gpunotch
    ```
+
+   이미 설치했다면 `brew upgrade --cask jinzer0/tap/gpunotch`로 업데이트합니다.

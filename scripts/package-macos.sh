@@ -92,7 +92,11 @@ plutil -replace CFBundleVersion -string "$build_number" "$plist"
 plutil -replace CFBundleIdentifier -string "$bundle_id" "$plist"
 plutil -lint "$plist"
 
-swift "$root/packaging/GenerateIcon.swift" "$stage/AppIcon.iconset"
+icon_generator="$stage/generate-app-icon"
+swiftc -swift-version 6 -parse-as-library \
+    "$root/Sources/GPUNotchApp/NotchedChipArtwork.swift" \
+    "$root/packaging/GenerateIcon.swift" -o "$icon_generator"
+"$icon_generator" "$stage/AppIcon.iconset"
 iconutil -c icns "$stage/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
 if [[ -n $sign_identity ]]; then

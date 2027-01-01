@@ -33,8 +33,7 @@ final class PresentationController: NSObject, NSWindowDelegate, NSPopoverDelegat
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "cpu", accessibilityDescription: "GPUNotch")
-            button.image?.isTemplate = true
+            button.image = MenuBarIcon.makeImage()
             button.target = self
             button.action = #selector(toggleMenuDashboard)
             button.setAccessibilityIdentifier("presentation.statusItem")

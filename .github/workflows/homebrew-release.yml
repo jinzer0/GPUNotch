@@ -1,0 +1,100 @@
+name: Publish Homebrew cask
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpunotch-homebrew-release
+  cancel-in-progress: false
+
+jobs:
+  update-cask:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify the released Universal ZIP
+        id: asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        shell: bash
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a stable version tag such as v0.1.1."
+            exit 1
+          fi
+
+          version=${RELEASE_TAG#v}
+          archive="GPUNotch-$version-macOS-universal.zip"
+          download_dir=$(mktemp -d)
+          cd "$download_dir"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$archive" --pattern "$archive.sha256"
+
+          read -r sha256 filename < "$archive.sha256"
+          if [[ ! "$sha256" =~ ^[0-9a-f]{64}$ || "$filename" != "$archive" ]]; then
+            echo "The checksum file does not name the released Universal ZIP."
+            exit 1
+          fi
+          printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check --strict -
+          printf 'version=%s\nsha256=%s\n' "$version" "$sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Update the GPUNotch cask
+        env:
+          VERSION: ${{ steps.asset.outputs.version }}
+          SHA256: ${{ steps.asset.outputs.sha256 }}
+          TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+        shell: bash
+        run: |
+          if [[ -z "$TAP_DEPLOY_KEY" ]]; then
+            echo "HOMEBREW_TAP_DEPLOY_KEY is not configured."
+            exit 1
+          fi
+          umask 077
+          ssh_dir=$(mktemp -d)
+          cleanup() {
+            rm -f "$ssh_dir/key" "$ssh_dir/known_hosts"
+            rmdir "$ssh_dir"
+          }
+          trap cleanup EXIT
+          printf '%s\n' "$TAP_DEPLOY_KEY" > "$ssh_dir/key"
+          unset TAP_DEPLOY_KEY
+          # The Ed25519 host key is published in GitHub's SSH fingerprints documentation.
+          printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$ssh_dir/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i '$ssh_dir/key' -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$ssh_dir/known_hosts'"
+
+          git clone --depth 1 --branch main git@github.com:jinzer0/homebrew-tap.git "$RUNNER_TEMP/homebrew-tap"
+          cd "$RUNNER_TEMP/homebrew-tap"
+          python3 - "$VERSION" "$SHA256" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          version, sha256 = sys.argv[1:]
+          cask = Path("Casks/gpunotch.rb")
+          source = cask.read_text()
+          versions = re.findall(r'^  version "([0-9]+\.[0-9]+\.[0-9]+)"$', source, re.MULTILINE)
+          checksums = re.findall(r'^  sha256 "[0-9a-f]{64}"$', source, re.MULTILINE)
+          if len(versions) != 1 or len(checksums) != 1:
+              raise SystemExit("Could not identify the version and checksum in the GPUNotch cask.")
+          if tuple(map(int, versions[0].split("."))) > tuple(map(int, version.split("."))):
+              raise SystemExit(0)
+
+          updated = source.replace(f'  version "{versions[0]}"', f'  version "{version}"', 1)
+          cask.write_text(updated.replace(checksums[0], f'  sha256 "{sha256}"', 1))
+          PY
+
+          if git diff --quiet -- Casks/gpunotch.rb; then
+            echo "The tap is already current."
+            exit 0
+          fi
+          git diff --check
+          git add -- Casks/gpunotch.rb
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Update GPUNotch to $VERSION"
+          git push origin HEAD:main
