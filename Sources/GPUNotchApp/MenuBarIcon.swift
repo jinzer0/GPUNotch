@@ -2,7 +2,9 @@ import AppKit
 
 @MainActor
 enum MenuBarIcon {
-    static func makeImage() -> NSImage {
+    static let image = makeImage()
+
+    private static func makeImage() -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { frame in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             let artwork = NotchedChipArtwork.bounds

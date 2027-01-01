@@ -10,7 +10,7 @@ macOS 14 Sonoma 이상이 필요합니다. Homebrew로 설치한 뒤 응용 프�
 brew install --cask jinzer0/tap/gpunotch
 ```
 
-직접 설치하려면 Universal ZIP을 내려받아 압축을 풀고 `GPUNotch.app`을 응용 프로그램 폴더로 옮기세요. ZIP은 Apple Silicon과 Intel Mac을 모두 지원합니다. [GitHub Releases](https://github.com/jinzer0/GPUNotch/releases)
+직접 설치하려면 DMG를 열고 `GPUNotch.app`을 응용 프로그램 폴더로 옮기세요. Universal ZIP도 제공하며 두 형식 모두 Apple Silicon과 Intel Mac을 지원합니다. [GitHub Releases](https://github.com/jinzer0/GPUNotch/releases)
 
 소스에서 실행하려면 Swift 6 이상을 제공하는 Xcode 또는 Command Line Tools를 설치한 뒤 저장소에서 다음을 실행하세요.
 
@@ -31,6 +31,8 @@ open dist/GPUNotch.app
    ```
 
 3. 메뉴바의 GPUNotch 아이콘이나 노치에 표시된 요약을 눌러 **Add server**를 선택하세요. **Name**, **SSH host**, **Refresh interval (seconds)**를 입력한 뒤 **Save server**를 누르면 모니터링이 시작됩니다. 새로고침 주기는 기본 5초이며 2~300초 사이로 설정할 수 있습니다.
+
+노치 가까이 커서를 옮기면 가용 GPU 요약이 나타납니다. 카메라 컷아웃 위로 커서를 올리면 대시보드가 펼쳐지고, 노치와 패널에서 벗어나면 다시 숨습니다.
 
 사용자, 포트, 개인 키, 점프 호스트는 기존 `~/.ssh/config`에 지정한 뒤 그 별칭을 사용할 수 있습니다. GPUNotch는 시스템 OpenSSH, 기존 SSH 키·에이전트, `known_hosts`를 사용합니다. 암호나 키의 암호문을 입력해야 하는 경우에는 먼저 터미널에서 키를 에이전트에 로드하는 등 비대화형 인증을 설정하세요. 원격 Linux 서버에는 NVIDIA 드라이버와 `nvidia-smi`가 필요하며 일반 사용자 SSH 권한으로 조회할 수 있습니다.
 
