@@ -46,6 +46,19 @@ if [[ -n $notary_profile && -z $sign_identity ]]; then
     fail "Set GPU_NOTCH_SIGN_IDENTITY to notarize the app."
 fi
 
+icon_developer_dir=${DEVELOPER_DIR:-$(xcode-select -p)}
+if [[ -z ${DEVELOPER_DIR:-} && ! -x "$icon_developer_dir/usr/bin/actool" &&
+      -x /Applications/Xcode.app/Contents/Developer/usr/bin/actool ]]; then
+    icon_developer_dir=/Applications/Xcode.app/Contents/Developer
+fi
+icon_xcode_version=$(DEVELOPER_DIR="$icon_developer_dir" xcodebuild -version 2>/dev/null || true)
+layered_icon=false
+if [[ $icon_xcode_version =~ ^Xcode[[:space:]]+([0-9]+) ]] && (( BASH_REMATCH[1] >= 26 )); then
+    layered_icon=true
+elif [[ -n $notary_profile ]]; then
+    fail "Set DEVELOPER_DIR to Xcode 26 or later to compile the layered icon for notarized releases."
+fi
+
 case "$architecture" in
     arm64|x86_64) build_architectures=("$architecture") ;;
     universal) build_architectures=(arm64 x86_64) ;;
@@ -66,7 +79,8 @@ app="$stage/GPUNotch.app"
 executable="$app/Contents/MacOS/GPUNotch"
 archive="GPUNotch-$version-macOS-$architecture.zip"
 disk_image="GPUNotch-$version-macOS-$architecture.dmg"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage/AppIcon.iconset"
+resources="$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$resources"
 
 binaries=()
 for target in "${build_architectures[@]}"; do
@@ -91,14 +105,29 @@ cp "$plist_template" "$plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$plist"
 plutil -replace CFBundleVersion -string "$build_number" "$plist"
 plutil -replace CFBundleIdentifier -string "$bundle_id" "$plist"
+if [[ $layered_icon == true ]]; then
+    icon_plist="$stage/icon-info.plist"
+    minimum_macos=$(plutil -extract LSMinimumSystemVersion raw "$plist")
+    DEVELOPER_DIR="$icon_developer_dir" xcrun actool "$root/packaging/GPUNotch.icon" \
+        --compile "$resources" --platform macosx --minimum-deployment-target "$minimum_macos" \
+        --app-icon GPUNotch --output-partial-info-plist "$icon_plist" \
+        --errors --warnings --output-format human-readable-text
+    icon_name=$(plutil -extract CFBundleIconName raw "$icon_plist")
+    icon_file=$(plutil -extract CFBundleIconFile raw "$icon_plist")
+    [[ -s "$resources/Assets.car" && -s "$resources/$icon_file.icns" ]] || \
+        fail "Expected layered and compatibility icons from actool."
+    plutil -insert CFBundleIconName -string "$icon_name" "$plist"
+    plutil -replace CFBundleIconFile -string "$icon_file" "$plist"
+else
+    icon_generator="$stage/generate-app-icon"
+    mkdir -p "$stage/AppIcon.iconset"
+    swiftc -swift-version 6 -parse-as-library \
+        "$root/Sources/GPUNotchApp/NotchedChipArtwork.swift" \
+        "$root/packaging/GenerateIcon.swift" -o "$icon_generator"
+    "$icon_generator" "$stage/AppIcon.iconset"
+    iconutil -c icns "$stage/AppIcon.iconset" -o "$resources/AppIcon.icns"
+fi
 plutil -lint "$plist"
-
-icon_generator="$stage/generate-app-icon"
-swiftc -swift-version 6 -parse-as-library \
-    "$root/Sources/GPUNotchApp/NotchedChipArtwork.swift" \
-    "$root/packaging/GenerateIcon.swift" -o "$icon_generator"
-"$icon_generator" "$stage/AppIcon.iconset"
-iconutil -c icns "$stage/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
 if [[ -n $sign_identity ]]; then
     codesign --force --sign "$sign_identity" --options runtime --timestamp "$app"
