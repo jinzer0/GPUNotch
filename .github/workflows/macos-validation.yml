@@ -55,3 +55,27 @@ jobs:
           guard app.isTerminated else { throw CocoaError(.executableLoad) }
           print("Intel app launched and quit successfully.")
           SWIFT
+      - name: Verify the Intel disk image installer
+        shell: bash
+        run: |
+          disk_image=$(find dist -maxdepth 1 -name '*-macOS-x86_64.dmg' -print)
+          (
+            cd dist
+            shasum -a 256 -c "$(basename "$disk_image").sha256"
+          )
+
+          mount_point=$(mktemp -d)
+          mounted=false
+          cleanup() {
+            if [[ $mounted == true ]]; then
+              hdiutil detach "$mount_point"
+            fi
+            rmdir "$mount_point"
+          }
+          trap cleanup EXIT
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_point" "$disk_image"
+          mounted=true
+          test "$(readlink "$mount_point/Applications")" = /Applications
+          codesign --verify --strict "$mount_point/GPUNotch.app"
+          cmp dist/GPUNotch.app/Contents/MacOS/GPUNotch \
+              "$mount_point/GPUNotch.app/Contents/MacOS/GPUNotch"

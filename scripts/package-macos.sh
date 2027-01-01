@@ -5,7 +5,7 @@ usage() {
     cat <<'EOF'
 Usage: scripts/package-macos.sh
 
-Build dist/GPUNotch.app and a matching ZIP and SHA-256 file.
+Build dist/GPUNotch.app, a ZIP, a DMG, and SHA-256 files for both downloads.
 
   GPU_NOTCH_ARCH            arm64, x86_64, or universal (default: host)
   GPU_NOTCH_VERSION         Marketing version, for example 0.1.0
@@ -65,6 +65,7 @@ trap cleanup EXIT
 app="$stage/GPUNotch.app"
 executable="$app/Contents/MacOS/GPUNotch"
 archive="GPUNotch-$version-macOS-$architecture.zip"
+disk_image="GPUNotch-$version-macOS-$architecture.dmg"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage/AppIcon.iconset"
 
 binaries=()
@@ -106,25 +107,49 @@ else
 fi
 codesign --verify --strict --verbose=2 "$app"
 
-if [[ -n $notary_profile ]]; then
-    ditto -c -k --sequesterRsrc --keepParent "$app" "$stage/notary.zip"
-    notary_result="$stage/notary-result.json"
-    if ! xcrun notarytool submit "$stage/notary.zip" --keychain-profile "$notary_profile" \
+notarize_and_staple() {
+    local submission="$1"
+    local target="$2"
+    local notary_result="$stage/notary-result.json"
+    if ! xcrun notarytool submit "$submission" --keychain-profile "$notary_profile" \
         --wait --output-format json > "$notary_result"; then
         cat "$notary_result" >&2
-        fail "Notarization submission failed."
+        fail "Notarization submission failed for ${submission##*/}."
     fi
     cat "$notary_result"
-    [[ $(plutil -extract status raw "$notary_result") == Accepted ]] || fail "Apple did not accept the notarization submission."
-    xcrun stapler staple "$app"
-    xcrun stapler validate "$app"
+    [[ $(plutil -extract status raw "$notary_result") == Accepted ]] || \
+        fail "Apple rejected the notarization submission for ${submission##*/}."
+    xcrun stapler staple "$target"
+    xcrun stapler validate "$target"
+}
+
+if [[ -n $notary_profile ]]; then
+    ditto -c -k --sequesterRsrc --keepParent "$app" "$stage/notary.zip"
+    notarize_and_staple "$stage/notary.zip" "$app"
     syspolicy_check distribution "$app"
 fi
 
 ditto -c -k --sequesterRsrc --keepParent "$app" "$stage/$archive"
+
+disk_contents="$stage/disk-contents"
+mkdir "$disk_contents"
+ditto "$app" "$disk_contents/GPUNotch.app"
+ln -s /Applications "$disk_contents/Applications"
+hdiutil create -srcfolder "$disk_contents" -volname GPUNotch -fs HFS+ -format UDZO "$stage/$disk_image"
+if [[ -n $sign_identity ]]; then
+    codesign --force --sign "$sign_identity" --timestamp --identifier "$bundle_id.disk-image" "$stage/$disk_image"
+    codesign --verify --strict --verbose=2 "$stage/$disk_image"
+fi
+if [[ -n $notary_profile ]]; then
+    notarize_and_staple "$stage/$disk_image" "$stage/$disk_image"
+    spctl --assess --type open --context context:primary-signature --verbose "$stage/$disk_image"
+fi
+hdiutil verify "$stage/$disk_image"
+
 (
     cd "$stage"
     shasum -a 256 "$archive" > "$archive.sha256"
+    shasum -a 256 "$disk_image" > "$disk_image.sha256"
 )
 
 lock_path="$output_dir/.package.lock"
@@ -140,5 +165,7 @@ if ! mv "$app" "$output_app"; then
     fi
     fail "Could not move the app into dist."
 fi
-mv -f "$stage/$archive" "$stage/$archive.sha256" "$output_dir/"
-printf '\nApp: %s\nZIP: %s\nSHA-256: %s\n' "$output_app" "$output_dir/$archive" "$output_dir/$archive.sha256"
+mv -f "$stage/$archive" "$stage/$archive.sha256" "$stage/$disk_image" "$stage/$disk_image.sha256" "$output_dir/"
+printf '\nApp: %s\nZIP: %s\nDMG: %s\nSHA-256: %s and %s\n' \
+    "$output_app" "$output_dir/$archive" "$output_dir/$disk_image" \
+    "$output_dir/$archive.sha256" "$output_dir/$disk_image.sha256"
