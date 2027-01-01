@@ -24,13 +24,24 @@ struct DashboardDivider: View {
     }
 }
 
+struct NotchedChipSymbol: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(nsImage: MenuBarIcon.image)
+            .renderingMode(.template)
+            .resizable()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
 struct DashboardEmblem: View {
     let size: CGFloat
     let symbolSize: CGFloat
 
     var body: some View {
-        Image(systemName: "cpu")
-            .font(.system(size: symbolSize, weight: .medium))
+        NotchedChipSymbol(size: symbolSize)
             .foregroundStyle(DashboardPalette.accent)
             .frame(width: size, height: size)
             .background {

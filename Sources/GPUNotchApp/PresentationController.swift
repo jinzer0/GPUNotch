@@ -6,18 +6,19 @@ import SwiftUI
 
 @MainActor
 final class PresentationController: NSObject, NSWindowDelegate, NSPopoverDelegate {
-    private static let compactSize = CGSize(width: 192, height: 29)
-    private static let dashboardSize = CGSize(width: 420, height: 520)
-
     private let model: DashboardModel
-    private let compactStatus = CompactStatus()
+    private let notchStatus = NotchStatus()
     private var observationID: UUID?
     private var environmentObservers: [(NotificationCenter, any NSObjectProtocol)] = []
     private var expiryTask: Task<Void, Never>?
     private var presentationMode: PresentationMode?
 
-    private var compactPanel: NotchPanel?
-    private var dashboardPanel: NotchPanel?
+    private var notchPanel: NotchPanel?
+    private var pointerMonitors: [Any] = []
+    private var hoverExitTask: Task<Void, Never>?
+    private var hoverExitTarget: NotchPresentation?
+    private var hoverSuppressedUntilExit = false
+    private var notchTransitionID = UUID()
     private var statusItem: NSStatusItem?
     private var menuPopover: NSPopover?
 
@@ -33,7 +34,7 @@ final class PresentationController: NSObject, NSWindowDelegate, NSPopoverDelegat
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = MenuBarIcon.makeImage()
+            button.image = MenuBarIcon.image
             button.target = self
             button.action = #selector(toggleMenuDashboard)
             button.setAccessibilityIdentifier("presentation.statusItem")
@@ -58,9 +59,7 @@ final class PresentationController: NSObject, NSWindowDelegate, NSPopoverDelegat
         }
         environmentObservers.removeAll()
 
-        closeNotchDashboard()
-        compactPanel?.close()
-        compactPanel = nil
+        removeNotchPanel()
         menuPopover?.delegate = nil
         menuPopover?.close()
         menuPopover = nil
@@ -74,7 +73,7 @@ final class PresentationController: NSObject, NSWindowDelegate, NSPopoverDelegat
         let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.observationID != nil else { return }
-                self.closeNotchDashboard()
+                self.removeNotchPanel()
                 self.menuPopover?.close()
                 self.updateNotchVisibility()
                 self.applySummary(self.currentSummary())
@@ -100,8 +99,8 @@ final class PresentationController: NSObject, NSWindowDelegate, NSPopoverDelegat
     }
 
     private func applySummary(_ update: SummaryUpdate) {
-        if compactStatus.summary != update.summary {
-            compactStatus.summary = update.summary
+        if notchStatus.summary != update.summary {
+            notchStatus.summary = update.summary
         }
         if let button = statusItem?.button, button.toolTip != update.summary.accessibilityLabel {
             button.toolTip = update.summary.accessibilityLabel
@@ -208,71 +207,159 @@ final class PresentationController: NSObject, NSWindowDelegate, NSPopoverDelegat
     }
 
     private func updateNotchVisibility() {
-        guard let placement = notchPlacement else {
-            closeNotchDashboard()
-            compactPanel?.close()
-            compactPanel = nil
+        guard menuPopover == nil, let placement = notchPlacement else {
+            removeNotchPanel()
             return
         }
+        guard notchPanel == nil else { return }
 
-        guard menuPopover == nil, dashboardPanel == nil else {
-            compactPanel?.orderOut(nil)
-            return
-        }
-
-        let frame = placement.frame(for: Self.compactSize)
-        let panel: NotchPanel
-        if let compactPanel {
-            panel = compactPanel
-            if panel.frame != frame { panel.setFrame(frame, display: true) }
-        } else {
-            panel = NotchPanel(frame: frame, acceptsKeyboard: false)
-            panel.setAccessibilityLabel("GPUNotch summary")
-            let host = NSHostingView(rootView: CompactNotchView(status: compactStatus) { [weak self] in
-                self?.openNotchDashboard()
-            })
-            host.sizingOptions = []
-            panel.contentView = host
-            compactPanel = panel
-        }
-        if !panel.isVisible { panel.orderFrontRegardless() }
-    }
-
-    private func openNotchDashboard() {
-        guard menuPopover == nil, dashboardPanel == nil, let placement = notchPlacement else { return }
-
-        let frame = placement.frame(for: Self.dashboardSize)
-        let panel = NotchPanel(frame: frame, acceptsKeyboard: true)
+        let panel = NotchPanel(layout: placement.layout)
         panel.delegate = self
-        panel.setAccessibilityLabel("GPUNotch dashboard")
-
-        let dismiss: () -> Void = { [weak self] in self?.dismissNotchDashboard() }
-        let host = NSHostingView(rootView: DashboardView(model: model, onDismiss: dismiss)
-            .onExitCommand(perform: dismiss)
-            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 18, bottomTrailingRadius: 18)))
+        panel.setAccessibilityLabel("GPUNotch summary")
+        let host = NSHostingView(rootView: NotchSurfaceView(
+            layout: placement.layout,
+            status: notchStatus,
+            model: model,
+            onOpen: { [weak self] in self?.setNotchPresentation(.expanded, focus: true) },
+            onDismiss: { [weak self] in self?.dismissNotchDashboard() }
+        ))
         host.sizingOptions = []
         panel.contentView = host
-
-        dashboardPanel = panel
-        compactPanel?.orderOut(nil)
-        panel.makeKeyAndOrderFront(nil)
+        notchPanel = panel
+        startTrackingNotchPointer()
+        updateNotchPointer(at: NSEvent.mouseLocation)
     }
 
-    private func closeNotchDashboard() {
-        guard let panel = dashboardPanel else { return }
-        dashboardPanel = nil
-        panel.delegate = nil
-        panel.close()
+    private func startTrackingNotchPointer() {
+        let update: @Sendable (NSEvent) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updateNotchPointer(at: NSEvent.mouseLocation)
+            }
+        }
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: update) {
+            pointerMonitors.append(monitor)
+        }
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseEntered, .mouseExited], handler: { event in
+            update(event)
+            return event
+        }) {
+            pointerMonitors.append(monitor)
+        }
+    }
+
+    private func updateNotchPointer(at point: CGPoint) {
+        guard let panel = notchPanel else { return }
+        let overMenuBar = point.y >= panel.layout.dashboardContentFrame.maxY
+        if panel.ignoresMouseEvents != overMenuBar {
+            panel.ignoresMouseEvents = overMenuBar
+        }
+        if !panel.layout.isPointerOnNotch(point) { hoverSuppressedUntilExit = false }
+        if notchStatus.isExpanded && panel.isKeyWindow {
+            cancelHoverExit()
+            return
+        }
+
+        let target = panel.layout.hoverPresentation(
+            at: point,
+            retainingDashboard: notchStatus.isExpanded,
+            suppressingExpansion: hoverSuppressedUntilExit
+        )
+        if target == notchStatus.presentation {
+            cancelHoverExit()
+        } else if target == .expanded || notchStatus.presentation == .hidden {
+            setNotchPresentation(target)
+        } else {
+            scheduleHoverExit(to: target, panel: panel)
+        }
+    }
+
+    private func scheduleHoverExit(to target: NotchPresentation, panel: NotchPanel) {
+        hoverExitTarget = target
+        guard hoverExitTask == nil else { return }
+        hoverExitTask = Task { [weak self, weak panel] in
+            do {
+                try await Task.sleep(for: .milliseconds(120))
+            } catch {
+                return
+            }
+            guard let self, let panel, self.notchPanel === panel, let target = self.hoverExitTarget else { return }
+            self.hoverExitTask = nil
+            self.hoverExitTarget = nil
+            if !panel.isKeyWindow { self.setNotchPresentation(target) }
+        }
+    }
+
+    private func cancelHoverExit() {
+        hoverExitTask?.cancel()
+        hoverExitTask = nil
+        hoverExitTarget = nil
     }
 
     private func dismissNotchDashboard() {
-        closeNotchDashboard()
-        updateNotchVisibility()
+        guard let panel = notchPanel else { return }
+        let point = NSEvent.mouseLocation
+        hoverSuppressedUntilExit = panel.layout.isPointerOnNotch(point)
+        setNotchPresentation(panel.layout.hoverPresentation(at: point, retainingDashboard: false, suppressingExpansion: true))
+    }
+
+    private func setNotchPresentation(_ presentation: NotchPresentation, focus: Bool = false) {
+        guard let panel = notchPanel else { return }
+        let expanded = presentation == .expanded
+        guard notchStatus.presentation != presentation else {
+            if expanded && focus { panel.makeKeyAndOrderFront(nil) }
+            return
+        }
+
+        cancelHoverExit()
+        let transitionID = UUID()
+        notchTransitionID = transitionID
+        notchStatus.presentation = presentation
+        panel.acceptsKeyboard = expanded
+        panel.setAccessibilityLabel(expanded ? "GPUNotch dashboard" : "GPUNotch summary")
+        if presentation != .hidden && !panel.isVisible {
+            panel.setFrame(panel.layout.frame(for: .hidden), display: false)
+            panel.orderFrontRegardless()
+        }
+        if expanded && focus { panel.makeKeyAndOrderFront(nil) }
+
+        let frame = panel.layout.frame(for: presentation)
+        let finish: @MainActor @Sendable () -> Void = { [weak self, weak panel] in
+            guard let self, let panel, self.notchPanel === panel, self.notchTransitionID == transitionID else { return }
+            if presentation == .hidden {
+                panel.orderOut(nil)
+            } else if presentation == .compact && panel.isKeyWindow {
+                panel.orderOut(nil)
+                panel.orderFrontRegardless()
+            }
+        }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.setFrame(frame, display: true)
+            finish()
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = expanded ? 0.20 : 0.16
+                panel.animator().setFrame(frame, display: true)
+            } completionHandler: {
+                Task { @MainActor in finish() }
+            }
+        }
+    }
+
+    private func removeNotchPanel() {
+        for monitor in pointerMonitors { NSEvent.removeMonitor(monitor) }
+        pointerMonitors.removeAll()
+        cancelHoverExit()
+        hoverSuppressedUntilExit = false
+        let panel = notchPanel
+        notchPanel = nil
+        notchStatus.presentation = .hidden
+        panel?.delegate = nil
+        panel?.close()
     }
 
     func windowDidResignKey(_ notification: Notification) {
         guard let panel = notification.object as? NotchPanel,
-              panel === dashboardPanel, panel.attachedSheet == nil else { return }
+              panel === notchPanel, notchStatus.isExpanded, panel.attachedSheet == nil else { return }
         dismissNotchDashboard()
     }
 
@@ -283,8 +370,7 @@ final class PresentationController: NSObject, NSWindowDelegate, NSPopoverDelegat
         }
         guard let button = statusItem?.button, let window = button.window else { return }
 
-        closeNotchDashboard()
-        compactPanel?.orderOut(nil)
+        removeNotchPanel()
 
         let dismiss: () -> Void = { [weak self] in self?.menuPopover?.performClose(nil) }
         let host = NSHostingController(rootView: DashboardView(model: model, onDismiss: dismiss)
@@ -297,7 +383,7 @@ final class PresentationController: NSObject, NSWindowDelegate, NSPopoverDelegat
         popover.delegate = self
         popover.contentViewController = host
 
-        var size = Self.dashboardSize
+        var size = NotchLayout.dashboardSize
         if let visible = window.screen?.visibleFrame {
             size.width = min(size.width, max(1, visible.width - 32))
             size.height = min(size.height, max(1, visible.height - 32))
@@ -327,23 +413,35 @@ final class PresentationController: NSObject, NSWindowDelegate, NSPopoverDelegat
 
 @MainActor
 private final class NotchPanel: NSPanel {
-    private let acceptsKeyboard: Bool
+    let layout: NotchLayout
+    var acceptsKeyboard = false
 
-    init(frame: CGRect, acceptsKeyboard: Bool) {
-        self.acceptsKeyboard = acceptsKeyboard
-        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    init(layout: NotchLayout) {
+        self.layout = layout
+        super.init(
+            contentRect: layout.frame(for: .hidden),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        hasShadow = false
         hidesOnDeactivate = false
         isMovable = false
-        level = .floating
+        acceptsMouseMovedEvents = true
+        level = layout.cameraHeight > 0 ? .statusBar : .floating
         collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenNone]
     }
 
     override var canBecomeKey: Bool { acceptsKeyboard }
     override var canBecomeMain: Bool { false }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        // The surface includes the camera band. The controls start below the menu bar.
+        frameRect
+    }
 }
 
 private struct SummaryUpdate {
@@ -376,38 +474,71 @@ private struct CompactSummary: Equatable {
 
 @MainActor
 @Observable
-private final class CompactStatus {
+private final class NotchStatus {
     var summary = CompactSummary(title: "Add a server")
+    var presentation = NotchPresentation.hidden
+    var isExpanded: Bool { presentation == .expanded }
+}
+
+private struct NotchSurfaceView: View {
+    let layout: NotchLayout
+    let status: NotchStatus
+    let model: DashboardModel
+    let onOpen: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            let heightDelta = max(1, layout.expandedFrame.height - layout.compactFrame.height)
+            let expansion = min(1, max(0, (size.height - layout.compactFrame.height) / heightDelta))
+            let cornerRadius = 10 + 10 * expansion
+
+            ZStack(alignment: .top) {
+                if status.isExpanded {
+                    let dashboardSize = layout.dashboardContentFrame.size
+                    DashboardView(model: model, background: .black, onDismiss: onDismiss)
+                        .frame(width: dashboardSize.width, height: dashboardSize.height)
+                        .padding(.top, layout.bridgeHeight)
+                        .opacity(min(1, max(0, (expansion - 0.8) * 5)))
+                        .allowsHitTesting(expansion > 0.95)
+                }
+                CompactNotchView(status: status, onOpen: onOpen)
+                    .frame(width: size.width, height: NotchLayout.compactHeight)
+                    .padding(.top, layout.bridgeHeight)
+                    .opacity(max(0, 1 - expansion * 4))
+                    .allowsHitTesting(status.presentation == .compact && expansion < 0.1)
+                    .accessibilityHidden(status.presentation != .compact)
+            }
+            .frame(width: size.width, height: size.height, alignment: .top)
+            .background(.black)
+            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: cornerRadius, bottomTrailingRadius: cornerRadius))
+        }
+        .onExitCommand(perform: onDismiss)
+    }
 }
 
 private struct CompactNotchView: View {
-    let status: CompactStatus
+    let status: NotchStatus
     var onOpen: () -> Void
-    @ViewState private var hovering = false
 
     var body: some View {
         Button(action: onOpen) {
-            HStack(spacing: 8) {
-                Image(systemName: "cpu")
+            HStack(spacing: 7) {
+                NotchedChipSymbol(size: 16)
                     .foregroundStyle(status.summary.tone.color)
                 Text(status.summary.title)
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(DashboardPalette.secondary)
             }
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(DashboardPalette.primary)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(hovering ? DashboardPalette.control : .black)
-            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 10, bottomTrailingRadius: 10))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
         .accessibilityLabel(status.summary.accessibilityLabel)
         .accessibilityHint("Opens the dashboard")
         .accessibilityIdentifier("presentation.compact")

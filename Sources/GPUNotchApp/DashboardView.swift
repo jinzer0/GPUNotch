@@ -10,11 +10,13 @@ struct DashboardView: View {
     }
 
     let model: DashboardModel
+    let background: Color
     let onDismiss: () -> Void
     @ViewState private var page = Page.dashboard
 
-    init(model: DashboardModel, onDismiss: @escaping () -> Void = {}) {
+    init(model: DashboardModel, background: Color = DashboardPalette.background, onDismiss: @escaping () -> Void = {}) {
         self.model = model
+        self.background = background
         self.onDismiss = onDismiss
     }
 
@@ -37,7 +39,7 @@ struct DashboardView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(DashboardPalette.primary)
-        .background(DashboardPalette.background)
+        .background(background)
         .environment(\.colorScheme, .dark)
         .tint(DashboardPalette.accent)
     }
