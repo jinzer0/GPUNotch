@@ -1,43 +1,93 @@
-# GPUNotch
+<div align="center">
+  <a href="https://github.com/jinzer0/GPUNotch/releases/latest">
+    <img src="docs/images/app-icon.png" width="112" height="112" alt="GPUNotch app icon">
+  </a>
+  <h1>GPUNotch</h1>
+  <p><strong>English</strong> · <a href="docs/readme/README.ko.md">한국어</a> · <a href="docs/readme/README.ja.md">日本語</a> · <a href="docs/readme/README.zh-Hans.md">简体中文</a> · <a href="docs/readme/README.es.md">Español</a></p>
+  <p>Monitor remote NVIDIA GPUs from your Mac’s notch and menu bar.</p>
+  <p>
+    <img src="https://img.shields.io/badge/macOS-14%2B-black?style=flat&amp;logo=apple" alt="macOS 14+">
+    <a href="#build-from-source"><img src="https://img.shields.io/badge/Swift-6-F05138?style=flat&amp;logo=swift&amp;logoColor=white" alt="Swift 6"></a>
+    <a href="https://github.com/jinzer0/GPUNotch/releases/latest"><img src="https://img.shields.io/github/v/release/jinzer0/GPUNotch?style=flat&amp;label=release&amp;logo=github&amp;color=2e7d32" alt="Latest GitHub release"></a>
+    <a href="https://github.com/jinzer0/homebrew-tap/blob/main/Casks/gpunotch.rb"><img src="https://img.shields.io/badge/Homebrew-Cask-FBB040?style=flat&amp;logo=homebrew&amp;logoColor=white" alt="Homebrew Cask"></a>
+    <a href="https://github.com/jinzer0/GPUNotch/actions/workflows/macos-validation.yml"><img src="https://github.com/jinzer0/GPUNotch/actions/workflows/macos-validation.yml/badge.svg?branch=main" alt="Intel macOS validation"></a>
+  </p>
+  <p><a href="#installation">Installation</a> · <a href="#features">Features</a> · <a href="#add-a-server">Add a server</a></p>
+</div>
 
-macOS 노치 또는 메뉴바에서 원격 NVIDIA GPU 서버의 상태를 확인합니다. 여러 서버의 GPU 사용률, VRAM, 온도, 전력 소비량과 GPU 연산 프로세스의 소유자, PID, 프로세스 이름을 볼 수 있습니다. GPU가 유휴 상태로 전환되거나 프로세스가 종료되면 macOS 알림을 받을 수 있습니다.
+<p align="center">
+  <img src="docs/images/notch-summary.png" width="156" height="57" alt="Idle GPU summary in the notch">
+</p>
 
-## 설치
+<p align="center">
+  <img src="docs/images/dashboard.png" width="420" height="549" alt="GPUNotch dashboard with server status and GPU metrics">
+</p>
 
-macOS 14 Sonoma 이상이 필요합니다. Homebrew로 설치한 뒤 응용 프로그램 폴더에서 GPUNotch를 실행하세요.
+## Installation
+
+### DMG
+
+1. Download `GPUNotch-<version>-macOS-universal.dmg`. [Latest release](https://github.com/jinzer0/GPUNotch/releases/latest)
+2. Open the DMG and drag **GPUNotch** onto the **Applications** shortcut.
+3. Open GPUNotch from the **Applications** folder, then click the chip icon in the menu bar.
+
+The DMG contains an app notarized by Apple. If you download the Universal ZIP from the same release, unzip it and move `GPUNotch.app` to **Applications**.
+
+### Homebrew
 
 ```sh
 brew install --cask jinzer0/tap/gpunotch
 ```
 
-직접 설치하려면 DMG를 열고 `GPUNotch.app`을 응용 프로그램 폴더로 옮기세요. Universal ZIP도 제공하며 두 형식 모두 Apple Silicon과 Intel Mac을 지원합니다. [GitHub Releases](https://github.com/jinzer0/GPUNotch/releases)
+To update, run `brew upgrade --cask jinzer0/tap/gpunotch`.
 
-소스에서 실행하려면 Swift 6 이상을 제공하는 Xcode 또는 Command Line Tools를 설치한 뒤 저장소에서 다음을 실행하세요.
+## Requirements
+
+- **Mac** running macOS 14 Sonoma or later, on Apple Silicon or Intel.
+- **Server** running Linux with NVIDIA drivers and `nvidia-smi` installed. A regular user account with SSH access can query GPU status.
+
+## Features
+
+- See connection status and idle GPU counts across multiple SSH servers in one dashboard.
+- View utilization, VRAM, temperature, and power draw for each GPU, plus compute process owners, PIDs, and names.
+- Get macOS notifications when a GPU becomes idle or a remote GPU process is confirmed to have exited.
+
+In **Automatic** mode, moving the pointer near the notch reveals the idle GPU summary. Hover over the camera cutout to expand the dashboard.
+
+## Add a server
+
+1. In Terminal, run `ssh gpu-lab`, replacing `gpu-lab` with your SSH alias or `user@host`. On the first connection, compare the host key fingerprint with the one provided by your server administrator.
+2. Check that you can run `nvidia-smi` remotely without interactive input.
+
+   ```sh
+   ssh -o BatchMode=yes -o StrictHostKeyChecking=yes gpu-lab 'nvidia-smi'
+   ```
+
+3. In the dashboard, click **Add server**. Fill in **Name**, **SSH host**, and **Refresh interval (seconds)**, then click **Save server**. The refresh interval defaults to 5 seconds and can be set from 2 to 300 seconds.
+
+Configure a username, port, private key, or jump host in `~/.ssh/config` and enter the alias in **SSH host**. GPUNotch uses system OpenSSH, your existing SSH keys and agent, and `known_hosts`. If your key has a passphrase, load it into your SSH agent from Terminal.
+
+## FAQ
+
+### Can I use it on a Mac without a notch?
+
+Click the GPUNotch menu bar icon to open the dashboard. On a Mac with a notch, choose **Preferences → Presentation → Menu Bar** to use the menu bar alone.
+
+### How do I get notified when a GPU is free or my process exits?
+
+Allow macOS notifications under **Preferences → Notifications → Enable notifications**. **GPU becomes idle** alerts you when a GPU enters a state with utilization at or below 5% and no compute processes. **GPU process exits** alerts you when a remote process is confirmed to have exited. Enter the case-sensitive remote username in **Process owner** to receive exit alerts for that user only.
+
+### What happens when a connection drops or process details are missing?
+
+If an SSH connection fails temporarily, the last readings are marked as stale. GPU process owners and exit status are shown when the remote account can verify them with `ps`.
+
+## Build from source
+
+Install Xcode or Command Line Tools with Swift 6 or later, then run these commands from the repository.
 
 ```sh
 ./scripts/package-macos.sh
 open dist/GPUNotch.app
 ```
 
-개발 중에는 `swift test`로 테스트를 실행할 수 있습니다. [서명·공증, GitHub Releases, Homebrew 배포 절차](docs/releasing.md)를 참고하세요.
-
-## 서버 추가
-
-1. Mac의 터미널에서 `ssh gpu-lab`을 실행해 접속하고, 처음 접속할 때는 서버 관리자에게 확인한 호스트 키 지문과 비교하세요. `gpu-lab`을 실제 SSH 별칭 또는 `user@host`로 바꾸세요.
-2. 아래 명령으로 대화형 입력 없이 접속하고 원격 `nvidia-smi`를 실행할 수 있는지 확인하세요.
-
-   ```sh
-   ssh -o BatchMode=yes -o StrictHostKeyChecking=yes gpu-lab 'nvidia-smi'
-   ```
-
-3. 메뉴바의 GPUNotch 아이콘이나 노치에 표시된 요약을 눌러 **Add server**를 선택하세요. **Name**, **SSH host**, **Refresh interval (seconds)**를 입력한 뒤 **Save server**를 누르면 모니터링이 시작됩니다. 새로고침 주기는 기본 5초이며 2~300초 사이로 설정할 수 있습니다.
-
-노치 가까이 커서를 옮기면 가용 GPU 요약이 나타납니다. 카메라 컷아웃 위로 커서를 올리면 대시보드가 펼쳐지고, 노치와 패널에서 벗어나면 다시 숨습니다.
-
-사용자, 포트, 개인 키, 점프 호스트는 기존 `~/.ssh/config`에 지정한 뒤 그 별칭을 사용할 수 있습니다. GPUNotch는 시스템 OpenSSH, 기존 SSH 키·에이전트, `known_hosts`를 사용합니다. 암호나 키의 암호문을 입력해야 하는 경우에는 먼저 터미널에서 키를 에이전트에 로드하는 등 비대화형 인증을 설정하세요. 원격 Linux 서버에는 NVIDIA 드라이버와 `nvidia-smi`가 필요하며 일반 사용자 SSH 권한으로 조회할 수 있습니다.
-
-## 화면과 알림
-
-- 환경설정의 **Presentation**에서 **Automatic** 또는 **Menu Bar**를 선택할 수 있습니다. 자동 모드는 내장 노치가 있으면 노치에 요약을 표시합니다. 메뉴바 아이콘으로도 대시보드를 열 수 있습니다.
-- **Notifications**의 **GPU becomes idle**은 사용률이 5% 이하이고 GPU를 사용하는 연산 프로세스가 없는 상태로 전환될 때 알립니다. **GPU process exits**는 원격 서버에서 확인된 프로세스 종료를 알립니다. **Process owner**를 지정하면 대소문자까지 일치하는 사용자의 프로세스 종료만 알립니다. 알림을 받으려면 **Enable notifications**에서 macOS 알림 권한을 허용하세요.
-- 일시적으로 SSH 연결에 실패하면 마지막으로 조회한 값을 이전 데이터로 표시합니다. 프로세스 소유자와 종료 여부는 원격 계정이 `ps`로 확인할 수 있는 범위에 한해 표시합니다.
+Run `swift test` to test the app.
